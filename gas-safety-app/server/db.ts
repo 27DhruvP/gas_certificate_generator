@@ -1,5 +1,5 @@
 import { Pool } from 'pg';
-import { Customer, Property, Certificate, BusinessSettings } from '../src/types';
+import { Customer, Property, Certificate, BusinessSettings, Invoice, InvoiceLineItem } from '../src/types';
 
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString) {
@@ -15,6 +15,15 @@ function newId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
 }
 
+// Error carrying an HTTP status, so routes can return 400/409 instead of 500.
+export class HttpError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+const LAST_PAPER_INVOICE_NO = 580;
+
 function rowToCustomer(row: any): Customer {
   return {
     id: row.id,
@@ -22,6 +31,8 @@ function rowToCustomer(row: any): Customer {
     phone: row.phone || '',
     email: row.email || '',
     notes: row.notes || '',
+    address: row.address || '',
+    postcode: row.postcode || '',
     is_archived: row.is_archived,
     created_at: row.created_at,
     updated_at: row.updated_at,
@@ -53,6 +64,30 @@ function rowToCertificate(row: any): Certificate {
     customer_id: row.customer_id,
     customer_name: row.customer_name,
     property_id: row.property_id,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+function toAmount(value: unknown): number | null {
+  if (value === null || value === undefined || String(value).trim() === '') return null;
+  const n = typeof value === 'number' ? value : parseFloat(String(value).replace(/[£,\s]/g, ''));
+  return Number.isFinite(n) ? Math.round(n * 100) / 100 : null;
+}
+
+function rowToInvoice(row: any): Invoice {
+  return {
+    terms: '', // invoices saved before the Terms field existed
+    ...row.data,
+    id: row.id,
+    invoice_no: row.invoice_no,
+    // Use the YYYY-MM-DD string from the payload: pg turns DATE columns into
+    // JS Dates at local midnight, which can shift a day when serialised.
+    invoice_date: row.data?.invoice_date || row.invoice_date,
+    customer_id: row.customer_id,
+    customer_name: row.customer_name,
+    property_id: row.property_id,
+    total: Number(row.total),
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
@@ -121,11 +156,16 @@ export const db = {
     const merged = { ...current, ...update };
     const { rows } = await pool.query(
       `UPDATE settings SET reg_no=$1, engineer_name=$2, gas_safe_licence_no=$3, company_name=$4,
-       company_address=$5, company_postcode=$6, company_tel=$7, default_signature_data=$8, updated_at=now()
+       company_address=$5, company_postcode=$6, company_tel=$7, default_signature_data=$8,
+       company_email=$9, bank_account_name=$10, bank_sort_code=$11, bank_account_number=$12,
+       invoice_logo_data=$13, invoice_gas_safe_logo_data=$14, updated_at=now()
        WHERE id='default-settings' RETURNING *`,
       [
         merged.reg_no, merged.engineer_name, merged.gas_safe_licence_no, merged.company_name,
         merged.company_address, merged.company_postcode, merged.company_tel, merged.default_signature_data || null,
+        merged.company_email || '', merged.bank_account_name || '', merged.bank_sort_code || '',
+        merged.bank_account_number || '', merged.invoice_logo_data || null,
+        merged.invoice_gas_safe_logo_data || null,
       ]
     );
     return rows[0];
@@ -138,7 +178,7 @@ export const db = {
     if (!includeArchived) conditions.push('is_archived = false');
     if (search && search.trim()) {
       params.push(`%${search.trim().toLowerCase()}%`);
-      conditions.push(`(LOWER(name) LIKE $${params.length} OR LOWER(phone) LIKE $${params.length} OR LOWER(email) LIKE $${params.length})`);
+      conditions.push(`(LOWER(name) LIKE $${params.length} OR LOWER(phone) LIKE $${params.length} OR LOWER(email) LIKE $${params.length} OR LOWER(address) LIKE $${params.length} OR LOWER(postcode) LIKE $${params.length})`);
     }
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
     const { rows } = await pool.query(`SELECT * FROM customers ${where} ORDER BY name ASC`, params);
@@ -161,8 +201,11 @@ export const db = {
   async createCustomer(payload: Omit<Customer, 'id' | 'created_at' | 'updated_at' | 'is_archived'>): Promise<Customer> {
     const id = newId('cust');
     const { rows } = await pool.query(
-      `INSERT INTO customers (id, name, phone, email, notes) VALUES ($1,$2,$3,$4,$5) RETURNING *`,
-      [id, payload.name.trim(), payload.phone || '', payload.email || '', payload.notes || '']
+      `INSERT INTO customers (id, name, phone, email, notes, address, postcode) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+      [
+        id, payload.name.trim(), payload.phone || '', payload.email || '', payload.notes || '',
+        (payload.address || '').trim(), (payload.postcode || '').trim().toUpperCase(),
+      ]
     );
     return rowToCustomer(rows[0]);
   },
@@ -172,8 +215,12 @@ export const db = {
     if (!current) return null;
     const merged = { ...current, ...updates };
     const { rows } = await pool.query(
-      `UPDATE customers SET name=$1, phone=$2, email=$3, notes=$4, is_archived=$5, updated_at=now() WHERE id=$6 RETURNING *`,
-      [merged.name, merged.phone || '', merged.email || '', merged.notes || '', merged.is_archived, id]
+      `UPDATE customers SET name=$1, phone=$2, email=$3, notes=$4, is_archived=$5, address=$6, postcode=$7, updated_at=now()
+       WHERE id=$8 RETURNING *`,
+      [
+        merged.name, merged.phone || '', merged.email || '', merged.notes || '', merged.is_archived,
+        (merged.address || '').trim(), (merged.postcode || '').trim().toUpperCase(), id,
+      ]
     );
     return rowToCustomer(rows[0]);
   },
@@ -194,6 +241,13 @@ export const db = {
       return {
         success: false,
         reason: `Cannot permanently delete: customer has ${rows[0].count} gas safety certificate(s) on record. Please archive them instead to retain legal audit records.`,
+      };
+    }
+    const { rows: invRows } = await pool.query('SELECT COUNT(*)::int AS count FROM invoices WHERE customer_id = $1', [id]);
+    if (invRows[0].count > 0) {
+      return {
+        success: false,
+        reason: `Cannot permanently delete: customer has ${invRows[0].count} invoice(s) on record. Please archive them instead to keep your accounts complete.`,
       };
     }
     await pool.query('DELETE FROM properties WHERE customer_id = $1', [id]);
@@ -313,6 +367,18 @@ export const db = {
       });
     }
 
+    // Remember the customer's billing address for invoices, if we don't have one yet:
+    // the landlord's address when given, otherwise the home address of an owner-occupier.
+    if (!customer.address) {
+      let billing: { address: string; postcode: string } | null = null;
+      if (certPayload.landlord_different && certPayload.landlord_address) {
+        billing = { address: certPayload.landlord_address, postcode: certPayload.landlord_postcode || '' };
+      } else if (certPayload.inspection_rented === 'No' && certPayload.inspection_address) {
+        billing = { address: certPayload.inspection_address, postcode: certPayload.inspection_postcode || '' };
+      }
+      if (billing) customer = (await this.updateCustomer(customer.id, billing)) || customer;
+    }
+
     // 2. Resolve or create property
     let property: Property | undefined;
     if (certPayload.property_id) property = await this.getPropertyById(certPayload.property_id);
@@ -416,6 +482,176 @@ export const db = {
 
   async deleteCertificate(id: string): Promise<boolean> {
     const { rowCount } = await pool.query('DELETE FROM certificates WHERE id = $1', [id]);
+    return (rowCount || 0) > 0;
+  },
+
+  // ---- Invoices ----
+  async getInvoices(customerId?: string, search?: string): Promise<Invoice[]> {
+    const conditions: string[] = [];
+    const params: any[] = [];
+    if (customerId) {
+      params.push(customerId);
+      conditions.push(`customer_id = $${params.length}`);
+    }
+    if (search && search.trim()) {
+      params.push(`%${search.trim().toLowerCase()}%`);
+      const p = `$${params.length}`;
+      conditions.push(
+        `(LOWER(invoice_no) LIKE ${p} OR LOWER(customer_name) LIKE ${p} OR LOWER(data->>'bill_to_name') LIKE ${p} OR LOWER(data->>'site_address') LIKE ${p} OR LOWER(data->>'site_postcode') LIKE ${p})`
+      );
+    }
+    const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+    const { rows } = await pool.query(
+      `SELECT * FROM invoices ${where} ORDER BY COALESCE(invoice_date, created_at::date) DESC, created_at DESC`,
+      params
+    );
+    return rows.map(rowToInvoice);
+  },
+
+  async getInvoiceById(id: string): Promise<Invoice | undefined> {
+    const { rows } = await pool.query('SELECT * FROM invoices WHERE id = $1', [id]);
+    return rows[0] ? rowToInvoice(rows[0]) : undefined;
+  },
+
+  async getNextInvoiceNo(): Promise<string> {
+    const { rows } = await pool.query(`SELECT last_serial_no FROM counters WHERE id = 'invoice'`);
+    return String((rows[0]?.last_serial_no ?? LAST_PAPER_INVOICE_NO) + 1);
+  },
+
+  async saveInvoice(payload: any, userId?: string): Promise<{ invoice: Invoice; customer: Customer; property: Property | null }> {
+    const billToName = String(payload.bill_to_name || payload.customer_name || '').trim();
+    if (!billToName) throw new HttpError(400, 'Who the invoice is to is required');
+
+    const items: InvoiceLineItem[] = (Array.isArray(payload.items) ? payload.items : [])
+      .map((item: any, idx: number) => ({
+        id: item.id || `item-${idx + 1}`,
+        date: item.date || '',
+        activity: String(item.activity || '').trim(),
+        description: String(item.description || '').trim(),
+        amount: toAmount(item.amount),
+      }))
+      .filter((item: InvoiceLineItem) => item.activity || item.description || item.amount !== null);
+    if (items.length === 0) throw new HttpError(400, 'Add at least one line to the invoice');
+
+    const billToAddress = String(payload.bill_to_address || '').trim();
+    const billToPostcode = String(payload.bill_to_postcode || '').trim().toUpperCase();
+
+    const invoiceId = payload.id || newId('inv');
+    let invoiceNo = String(payload.invoice_no || '').trim();
+    const assertNumberFree = async (no: string) => {
+      const { rows } = await pool.query('SELECT id FROM invoices WHERE invoice_no = $1 AND id <> $2', [no, invoiceId]);
+      if (rows.length > 0) throw new HttpError(409, `Invoice number ${no} is already used by another invoice`);
+    };
+    if (invoiceNo) await assertNumberFree(invoiceNo);
+
+    // 1. Resolve or create the customer being billed
+    let customer: Customer | undefined;
+    if (payload.customer_id) customer = await this.getCustomerById(payload.customer_id);
+    if (!customer) customer = await this.findCustomerByName(billToName);
+    if (!customer) {
+      customer = await this.createCustomer({ name: billToName, address: billToAddress, postcode: billToPostcode });
+    } else if (billToAddress && (!customer.address || payload.save_bill_to_on_customer)) {
+      customer = (await this.updateCustomer(customer.id, { address: billToAddress, postcode: billToPostcode })) || customer;
+    }
+
+    // 2. Resolve the site address. Empty means the work was done at the billing address.
+    const siteAddress = String(payload.site_address || '').trim();
+    const sitePostcode = String(payload.site_postcode || '').trim().toUpperCase();
+    let property: Property | null = null;
+    if (siteAddress && payload.property_id) property = (await this.getPropertyById(payload.property_id)) || null;
+    if (siteAddress && !property) {
+      // Match on the exact address (not just postcode: flats in one building share a postcode)
+      const { rows: match } = await pool.query(
+        'SELECT * FROM properties WHERE customer_id = $1 AND LOWER(TRIM(address)) = LOWER($2) ORDER BY created_at DESC LIMIT 1',
+        [customer.id, siteAddress]
+      );
+      property =
+        (match[0] ? rowToProperty(match[0]) : null) ||
+        (await this.createProperty({
+          customer_id: customer.id,
+          name_and_title: '',
+          address: siteAddress,
+          postcode: sitePostcode,
+          tel: '',
+          is_rented: true,
+          notes: '',
+        }));
+    }
+
+    // 3. Invoice number: take the next one unless the user typed one in
+    if (!invoiceNo) {
+      const { rows } = await pool.query(
+        `INSERT INTO counters (id, last_serial_no) VALUES ('invoice', $1)
+         ON CONFLICT (id) DO UPDATE SET last_serial_no = counters.last_serial_no + 1
+         RETURNING last_serial_no`,
+        [LAST_PAPER_INVOICE_NO + 1]
+      );
+      invoiceNo = String(rows[0].last_serial_no);
+      await assertNumberFree(invoiceNo);
+    }
+    const parsedNo = parseInt(invoiceNo, 10);
+    if (!isNaN(parsedNo)) {
+      await pool.query(
+        `INSERT INTO counters (id, last_serial_no) VALUES ('invoice', $1)
+         ON CONFLICT (id) DO UPDATE SET last_serial_no = GREATEST(counters.last_serial_no, $1)`,
+        [parsedNo]
+      );
+    }
+
+    // 4. Sender details: keep what an existing invoice was sent with, fill gaps from settings
+    const settings = await this.getSettings();
+    const existing = payload.id ? await this.getInvoiceById(payload.id) : undefined;
+    const keep = (key: keyof Invoice, fallback: string | undefined) => (existing?.[key] as string) || fallback || '';
+
+    const now = new Date().toISOString();
+    const invoiceDate = payload.invoice_date || now.split('T')[0];
+    const total = Math.round(items.reduce((sum, item) => sum + (item.amount || 0), 0) * 100) / 100;
+
+    const invoice: Invoice = {
+      id: invoiceId,
+      invoice_no: invoiceNo,
+      invoice_date: invoiceDate,
+      customer_id: customer.id,
+      customer_name: customer.name,
+      bill_to_name: billToName,
+      bill_to_address: billToAddress,
+      bill_to_postcode: billToPostcode,
+      property_id: property?.id || null,
+      site_address: siteAddress,
+      site_postcode: sitePostcode,
+      items: items.map((item) => ({ ...item, date: item.date || invoiceDate })),
+      notes: String(payload.notes || '').trim(),
+      terms: String(payload.terms ?? '').trim(),
+      total,
+      from_name: keep('from_name', settings?.company_name || settings?.engineer_name),
+      from_address: keep('from_address', settings?.company_address),
+      from_postcode: keep('from_postcode', settings?.company_postcode),
+      from_email: keep('from_email', settings?.company_email),
+      from_tel: keep('from_tel', settings?.company_tel),
+      gas_safe_reg_no: keep('gas_safe_reg_no', settings?.reg_no),
+      bank_account_name: keep('bank_account_name', settings?.bank_account_name),
+      bank_sort_code: keep('bank_sort_code', settings?.bank_sort_code),
+      bank_account_number: keep('bank_account_number', settings?.bank_account_number),
+      created_at: existing?.created_at || now,
+      updated_at: now,
+    };
+
+    await pool.query(
+      `INSERT INTO invoices (id, invoice_no, invoice_date, customer_id, customer_name, property_id, total, data, created_by, created_at, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+       ON CONFLICT (id) DO UPDATE SET
+         invoice_no=$2, invoice_date=$3, customer_id=$4, customer_name=$5, property_id=$6, total=$7, data=$8, updated_at=$11`,
+      [
+        invoiceId, invoiceNo, invoiceDate, customer.id, customer.name, invoice.property_id, total,
+        JSON.stringify(invoice), userId || null, invoice.created_at, invoice.updated_at,
+      ]
+    );
+
+    return { invoice, customer, property };
+  },
+
+  async deleteInvoice(id: string): Promise<boolean> {
+    const { rowCount } = await pool.query('DELETE FROM invoices WHERE id = $1', [id]);
     return (rowCount || 0) > 0;
   },
 };

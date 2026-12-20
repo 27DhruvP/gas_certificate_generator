@@ -1,6 +1,0 @@
-{
-  "name": "Gas Safety Certificate Generator",
-  "description": "Mobile-first digital UK Gas Safety Certificate (CP12) questionnaire, customer database, and fixed-template A4 landscape PDF generator.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}

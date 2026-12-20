@@ -1,5 +1,5 @@
 import express from 'express';
-import { db } from './db.ts';
+import { db, HttpError } from './db.ts';
 import { hashPassword, verifyPassword, signToken, requireAuth, requireAdmin, AuthedRequest } from './auth.ts';
 
 // All API routes live here, with no listen()/vite/static wiring, so this
@@ -177,7 +177,8 @@ export function createApp() {
       if (!customer) return res.status(404).json({ error: 'Customer not found' });
       const properties = await db.getProperties(customer.id);
       const certificates = await db.getCertificates(customer.id);
-      res.json({ ...customer, properties, certificates });
+      const invoices = await db.getInvoices(customer.id);
+      res.json({ ...customer, properties, certificates, invoices });
     } catch (err: any) { res.status(500).json({ error: err.message }); }
   });
 
@@ -296,6 +297,47 @@ export function createApp() {
     try {
       const ok = await db.deleteCertificate(req.params.id);
       if (!ok) return res.status(404).json({ error: 'Certificate not found' });
+      res.json({ success: true });
+    } catch (err: any) { res.status(500).json({ error: err.message }); }
+  });
+
+  // Invoices
+  app.get('/api/invoices', async (req, res) => {
+    try {
+      const customerId = req.query.customerId as string | undefined;
+      const search = req.query.search as string | undefined;
+      res.json(await db.getInvoices(customerId, search));
+    } catch (err: any) { res.status(500).json({ error: err.message }); }
+  });
+
+  app.get('/api/invoices/next-number', async (req, res) => {
+    try { res.json({ nextInvoiceNo: await db.getNextInvoiceNo() }); }
+    catch (err: any) { res.status(500).json({ error: err.message }); }
+  });
+
+  app.get('/api/invoices/:id', async (req, res) => {
+    try {
+      const invoice = await db.getInvoiceById(req.params.id);
+      if (!invoice) return res.status(404).json({ error: 'Invoice not found' });
+      res.json(invoice);
+    } catch (err: any) { res.status(500).json({ error: err.message }); }
+  });
+
+  app.post('/api/invoices', async (req: AuthedRequest, res) => {
+    try {
+      const result = await db.saveInvoice(req.body, req.user?.id);
+      res.status(201).json(result);
+    } catch (err: any) {
+      if (err instanceof HttpError) return res.status(err.status).json({ error: err.message });
+      console.error('Error saving invoice:', err);
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.delete('/api/invoices/:id', async (req, res) => {
+    try {
+      const ok = await db.deleteInvoice(req.params.id);
+      if (!ok) return res.status(404).json({ error: 'Invoice not found' });
       res.json({ success: true });
     } catch (err: any) { res.status(500).json({ error: err.message }); }
   });

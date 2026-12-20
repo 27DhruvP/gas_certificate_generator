@@ -73,12 +73,45 @@ CREATE TABLE IF NOT EXISTS certificates (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+CREATE TABLE IF NOT EXISTS invoices (
+  id TEXT PRIMARY KEY,
+  invoice_no TEXT NOT NULL,
+  invoice_date DATE,
+  customer_id TEXT REFERENCES customers(id) ON DELETE SET NULL,
+  customer_name TEXT DEFAULT '',
+  property_id TEXT REFERENCES properties(id) ON DELETE SET NULL,
+  total NUMERIC(12,2) NOT NULL DEFAULT 0,
+  data JSONB NOT NULL, -- full invoice payload (bill-to, site address, line items, sender & bank details)
+  created_by TEXT REFERENCES users(id),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Migrations for invoicing (safe to re-run): customer billing address,
+-- and the sender/bank details printed on invoices.
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS address TEXT DEFAULT '';
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS postcode TEXT DEFAULT '';
+ALTER TABLE settings ADD COLUMN IF NOT EXISTS company_email TEXT DEFAULT '';
+ALTER TABLE settings ADD COLUMN IF NOT EXISTS bank_account_name TEXT DEFAULT '';
+ALTER TABLE settings ADD COLUMN IF NOT EXISTS bank_sort_code TEXT DEFAULT '';
+ALTER TABLE settings ADD COLUMN IF NOT EXISTS bank_account_number TEXT DEFAULT '';
+ALTER TABLE settings ADD COLUMN IF NOT EXISTS invoice_logo_data TEXT;
+ALTER TABLE settings ADD COLUMN IF NOT EXISTS invoice_gas_safe_logo_data TEXT;
+
 CREATE INDEX IF NOT EXISTS idx_properties_customer ON properties(customer_id);
 CREATE INDEX IF NOT EXISTS idx_certificates_customer ON certificates(customer_id);
 CREATE INDEX IF NOT EXISTS idx_certificates_property ON certificates(property_id);
+CREATE INDEX IF NOT EXISTS idx_invoices_customer ON invoices(customer_id);
 
 INSERT INTO counters (id, last_serial_no) VALUES ('default', 46)
   ON CONFLICT (id) DO NOTHING;
+
+-- Invoice numbering continues from the last paper/PDF invoice (580), so the
+-- first invoice made in the app is 581. The UPDATE moves databases that were
+-- set up with the old starting point (576) forward; it never moves a counter back.
+INSERT INTO counters (id, last_serial_no) VALUES ('invoice', 580)
+  ON CONFLICT (id) DO NOTHING;
+UPDATE counters SET last_serial_no = GREATEST(last_serial_no, 580) WHERE id = 'invoice';
 
 INSERT INTO settings (id) VALUES ('default-settings')
   ON CONFLICT (id) DO NOTHING;

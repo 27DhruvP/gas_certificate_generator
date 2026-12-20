@@ -10,6 +10,9 @@ export interface Customer {
   phone?: string;
   email?: string;
   notes?: string;
+  // Billing ("Invoice To") address — e.g. the landlord's home or a company office.
+  address?: string; // may contain line breaks
+  postcode?: string;
   is_archived: boolean;
   created_at: string;
   updated_at: string;
@@ -92,7 +95,66 @@ export interface BusinessSettings {
   company_postcode: string;
   company_tel: string;
   default_signature_data?: string; // Data URL of signature
+  // Invoice details
+  company_email?: string;
+  bank_account_name?: string;
+  bank_sort_code?: string;
+  bank_account_number?: string;
+  invoice_logo_data?: string; // Data URL of the company logo printed on invoices
+  invoice_gas_safe_logo_data?: string; // Data URL of the Gas Safe Register logo printed on invoices
   updated_at?: string;
+}
+
+export interface InvoiceLineItem {
+  id: string;
+  date: string; // YYYY-MM-DD
+  activity: string; // e.g. "Gas Certi", "Labour", "Parts"
+  description: string; // may contain line breaks
+  amount: number | null; // null = description-only line
+}
+
+export interface Invoice {
+  id: string;
+  invoice_no: string;
+  invoice_date: string; // YYYY-MM-DD
+
+  customer_id: string;
+  customer_name: string;
+
+  // Invoice To (billing address)
+  bill_to_name: string;
+  bill_to_address: string; // may contain line breaks
+  bill_to_postcode: string;
+
+  // Site address (where the work was done). Empty when it's the billing address.
+  property_id: string | null;
+  site_address: string;
+  site_postcode: string;
+
+  items: InvoiceLineItem[];
+  notes: string;
+  terms: string; // e.g. "Due on receipt"; empty prints a dash
+  total: number;
+
+  // Sender details captured when the invoice was saved, so old invoices
+  // keep showing the details they were sent with.
+  from_name: string;
+  from_address: string;
+  from_postcode: string;
+  from_email: string;
+  from_tel: string;
+  gas_safe_reg_no: string;
+  bank_account_name: string;
+  bank_sort_code: string;
+  bank_account_number: string;
+
+  created_at: string;
+  updated_at: string;
+}
+
+export interface InvoiceDraft extends Omit<Invoice, 'id' | 'created_at' | 'updated_at' | 'total'> {
+  id?: string;
+  save_bill_to_on_customer?: boolean; // also store this billing address on the customer record
 }
 
 export interface Certificate {

@@ -1,4 +1,6 @@
-import { Customer, Property, Certificate, BusinessSettings } from '../types';
+import { Customer, Property, Certificate, BusinessSettings, Invoice, InvoiceDraft } from '../types';
+
+export type CustomerDetails = Customer & { properties: Property[]; certificates: Certificate[]; invoices: Invoice[] };
 
 const TOKEN_KEY = 'gas_safety_token';
 const USER_KEY = 'gas_safety_user';
@@ -116,8 +118,9 @@ export const api = {
     return fetchJSON<Customer[]>(`/api/customers?${params.toString()}`);
   },
 
-  async getCustomer(id: string): Promise<Customer & { properties: Property[]; certificates: Certificate[] }> {
-    return fetchJSON<Customer & { properties: Property[]; certificates: Certificate[] }>(`/api/customers/${id}`);
+  async getCustomer(id: string): Promise<CustomerDetails> {
+    const details = await fetchJSON<CustomerDetails>(`/api/customers/${id}`);
+    return { ...details, invoices: details.invoices || [] };
   },
 
   async createCustomer(customer: { name: string; phone?: string; email?: string; notes?: string }): Promise<Customer> {
@@ -213,6 +216,32 @@ export const api = {
 
   async deleteCertificate(id: string): Promise<{ success: boolean }> {
     return fetchJSON<{ success: boolean }>(`/api/certificates/${id}`, {
+      method: 'DELETE',
+    });
+  },
+
+  // Invoices
+  async getInvoices(customerId?: string, search?: string): Promise<Invoice[]> {
+    const params = new URLSearchParams();
+    if (customerId) params.append('customerId', customerId);
+    if (search) params.append('search', search);
+    return fetchJSON<Invoice[]>(`/api/invoices?${params.toString()}`);
+  },
+
+  async getNextInvoiceNo(): Promise<string> {
+    const res = await fetchJSON<{ nextInvoiceNo: string }>('/api/invoices/next-number');
+    return res.nextInvoiceNo;
+  },
+
+  async saveInvoice(invoice: InvoiceDraft): Promise<{ invoice: Invoice; customer: Customer; property: Property | null }> {
+    return fetchJSON('/api/invoices', {
+      method: 'POST',
+      body: JSON.stringify(invoice),
+    });
+  },
+
+  async deleteInvoice(id: string): Promise<{ success: boolean }> {
+    return fetchJSON<{ success: boolean }>(`/api/invoices/${id}`, {
       method: 'DELETE',
     });
   },

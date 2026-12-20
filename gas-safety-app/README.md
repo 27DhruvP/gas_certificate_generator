@@ -1,20 +1,24 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# Gas Safety Certificate Generator
 
-# Run and deploy your AI Studio app
+A mobile-first web app for issuing UK Gas Safety Certificates (CP12). Engineers fill in the inspection (appliances, flue and combustion tests, pipework and tightness test, faults, alarms, sign-off), keep a database of customers and properties, and generate a fixed-template A4 landscape PDF.
 
-This contains everything you need to run your app locally.
+- **Frontend:** React, Vite and Tailwind (`src/`)
+- **Backend:** Express API with JWT auth and admin/engineer roles (`server/`)
+- **Database:** Postgres (`server/schema.sql`)
 
-View your app in AI Studio: https://ai.studio/apps/2cceff9f-1e7a-4ef4-93a6-3ddee73345fe
+## Run locally
 
-## Run Locally
-
-**Prerequisites:**  Node.js
-
+**Prerequisites:** Node.js and a Postgres database.
 
 1. Install dependencies:
    `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
+2. Create the tables once:
+   `psql "$DATABASE_URL" -f server/schema.sql`
+3. Set `DATABASE_URL` and `JWT_SECRET` in your environment (see [.env.example](.env.example)).
+4. Start the dev server (API and frontend on http://localhost:3000):
    `npm run dev`
+5. Open the app. If no users exist yet, the login screen offers to create the first admin account. Alternatively, run `npm run seed:admin`.
+
+## Deploy
+
+See [DEPLOY.md](DEPLOY.md) for deploying to Netlify with a Supabase Postgres database.
