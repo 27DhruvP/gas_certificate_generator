@@ -266,11 +266,20 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                 </div>
 
                 <div className="mt-2 space-y-1 text-xs text-slate-600 font-medium">
-                  {(cust.address || cust.postcode) && (
+                  {cust.address || cust.postcode ? (
                     <div className="flex items-center space-x-1.5">
                       <Home className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
                       <span className="truncate">{formatBillingAddress(cust)}</span>
                     </div>
+                  ) : (
+                    (cust.first_property_address || cust.first_property_postcode) && (
+                      <div className="flex items-center space-x-1.5" title="Property address (no billing address saved)">
+                        <Building className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
+                        <span className="truncate">
+                          {[cust.first_property_address, cust.first_property_postcode].filter(Boolean).join(', ')}
+                        </span>
+                      </div>
+                    )
                   )}
                   {cust.phone && (
                     <div className="flex items-center space-x-1.5">

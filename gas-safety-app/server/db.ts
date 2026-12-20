@@ -52,6 +52,10 @@ function rowToCustomer(row: any): Customer {
     notes: row.notes || '',
     address: row.address || '',
     postcode: row.postcode || '',
+    ...(row.first_property_address !== undefined && {
+      first_property_address: row.first_property_address || '',
+      first_property_postcode: row.first_property_postcode || '',
+    }),
     is_archived: row.is_archived,
     created_at: row.created_at,
     updated_at: row.updated_at,
@@ -194,13 +198,24 @@ export const db = {
   async getCustomers(search?: string, includeArchived = false): Promise<Customer[]> {
     const conditions: string[] = [];
     const params: any[] = [];
-    if (!includeArchived) conditions.push('is_archived = false');
+    if (!includeArchived) conditions.push('c.is_archived = false');
     if (search && search.trim()) {
       params.push(`%${search.trim().toLowerCase()}%`);
-      conditions.push(`(LOWER(name) LIKE $${params.length} OR LOWER(phone) LIKE $${params.length} OR LOWER(email) LIKE $${params.length} OR LOWER(address) LIKE $${params.length} OR LOWER(postcode) LIKE $${params.length})`);
+      const p = `$${params.length}`;
+      conditions.push(
+        `(LOWER(c.name) LIKE ${p} OR LOWER(c.phone) LIKE ${p} OR LOWER(c.email) LIKE ${p} OR LOWER(c.address) LIKE ${p} OR LOWER(c.postcode) LIKE ${p} OR LOWER(fp.address) LIKE ${p} OR LOWER(fp.postcode) LIKE ${p})`
+      );
     }
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
-    const { rows } = await pool.query(`SELECT * FROM customers ${where} ORDER BY name ASC`, params);
+    const { rows } = await pool.query(
+      `SELECT c.*, fp.address AS first_property_address, fp.postcode AS first_property_postcode
+       FROM customers c
+       LEFT JOIN LATERAL (
+         SELECT address, postcode FROM properties WHERE customer_id = c.id ORDER BY created_at ASC LIMIT 1
+       ) fp ON true
+       ${where} ORDER BY c.name ASC`,
+      params
+    );
     return rows.map(rowToCustomer);
   },
 

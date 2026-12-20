@@ -13,6 +13,10 @@ export interface Customer {
   // Billing ("Invoice To") address — e.g. the landlord's home or a company office.
   address?: string; // may contain line breaks
   postcode?: string;
+  // Address of the customer's first property, sent with the customer list so a
+  // customer with no billing address still shows where they are.
+  first_property_address?: string;
+  first_property_postcode?: string;
   is_archived: boolean;
   created_at: string;
   updated_at: string;
