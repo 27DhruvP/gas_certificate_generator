@@ -63,8 +63,8 @@ async function fetchJSON<T>(url: string, options?: RequestInit): Promise<T> {
 
 export const api = {
   // Auth
-  async getAuthStatus(): Promise<{ setupComplete: boolean }> {
-    return fetchJSON('/api/auth/status');
+  async getAuthStatus(signal?: AbortSignal): Promise<{ setupComplete: boolean }> {
+    return fetchJSON('/api/auth/status', { signal });
   },
 
   async setupFirstAdmin(payload: { name: string; email: string; password: string }): Promise<{ token: string; user: SessionUser }> {

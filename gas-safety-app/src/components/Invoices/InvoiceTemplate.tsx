@@ -72,19 +72,12 @@ const labelStyle: React.CSSProperties = {
   textTransform: 'uppercase',
 };
 
-const paymentNote = (terms: string) => {
-  const t = terms.trim();
-  if (!t) return '';
-  return /^due on receipt$/i.test(t) ? 'Payment due on receipt' : `Payment terms: ${t}`;
-};
-
 export const InvoiceTemplate: React.FC<InvoiceTemplateProps> = ({ invoice, logoData, gasSafeLogoData, id = 'invoice-template' }) => {
   const stripe = useMemo(hazardStripe, []);
   const fromLines = lines(invoice.from_address, invoice.from_postcode);
   const billToLines = lines(invoice.bill_to_address, invoice.bill_to_postcode);
   const siteText = lines(invoice.site_address, invoice.site_postcode).join(', ');
   const terms = (invoice.terms || '').trim();
-  const note = paymentNote(terms);
   const hasBank = invoice.bank_account_name || invoice.bank_sort_code || invoice.bank_account_number;
 
   const stripeEl = stripe ? (
@@ -268,7 +261,6 @@ export const InvoiceTemplate: React.FC<InvoiceTemplateProps> = ({ invoice, logoD
                 </tbody>
               </table>
               <div style={{ textAlign: 'right', fontSize: '11.5px', color: '#6b737d', lineHeight: 1.5 }}>
-                {note && <div>{note}</div>}
                 <div>Thank you for your business</div>
               </div>
             </div>

@@ -23,10 +23,42 @@ export function AuthGate({ onAuthenticated }: Props) {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
+  const [slowStart, setSlowStart] = useState(false);
+
+  // Ask the server whether any account exists yet. The hosted server can be
+  // slow to wake up (or hang on its first request), so give each attempt a
+  // time limit, retry, and fall back to the sign-in form rather than leaving
+  // the page empty.
   useEffect(() => {
-    api.getAuthStatus()
-      .then((status) => setStep(status.setupComplete ? 'email' : 'setup'))
-      .catch(() => setStep('email'));
+    let cancelled = false;
+    let controller: AbortController | null = null;
+    const slowTimer = setTimeout(() => setSlowStart(true), 2500);
+
+    const check = async (attempt: number): Promise<void> => {
+      controller = new AbortController();
+      const timeout = setTimeout(() => controller?.abort(), 8000);
+      try {
+        const status = await api.getAuthStatus(controller.signal);
+        if (!cancelled) setStep(status.setupComplete ? 'email' : 'setup');
+      } catch {
+        if (cancelled) return;
+        if (attempt < 3) {
+          await new Promise((r) => setTimeout(r, 800));
+          if (!cancelled) return check(attempt + 1);
+          return;
+        }
+        setStep('email');
+      } finally {
+        clearTimeout(timeout);
+      }
+    };
+
+    check(1).finally(() => clearTimeout(slowTimer));
+    return () => {
+      cancelled = true;
+      clearTimeout(slowTimer);
+      controller?.abort();
+    };
   }, []);
 
   const resetToEmailStep = () => {
@@ -106,7 +138,15 @@ export function AuthGate({ onAuthenticated }: Props) {
   };
 
   if (step === 'loading') {
-    return <div className="min-h-screen bg-slate-50" />;
+    return (
+      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center px-4 text-center">
+        <div className="w-8 h-8 border-4 border-slate-200 border-t-amber-500 rounded-full animate-spin" aria-hidden="true" />
+        <p className="mt-4 text-sm font-medium text-slate-600" role="status">Connecting…</p>
+        {slowStart && (
+          <p className="mt-1 text-xs text-slate-500">The server is waking up. This can take a few seconds.</p>
+        )}
+      </div>
+    );
   }
 
   return (

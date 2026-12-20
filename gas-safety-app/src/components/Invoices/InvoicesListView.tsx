@@ -55,8 +55,6 @@ export const InvoicesListView: React.FC<InvoicesListViewProps> = ({ onNewInvoice
     }
   };
 
-  const total = invoices.reduce((sum, inv) => sum + inv.total, 0);
-
   return (
     <div className="max-w-6xl mx-auto pb-12 px-2.5 sm:px-6">
       <div className="pt-2 sm:pt-4 pb-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3 border-b border-slate-200 mb-4">
@@ -114,7 +112,7 @@ export const InvoicesListView: React.FC<InvoicesListViewProps> = ({ onNewInvoice
       ) : (
         <>
           <div className="text-xs text-slate-500 font-medium mb-2">
-            {invoices.length} invoice{invoices.length === 1 ? '' : 's'} • <span className="font-mono font-bold text-slate-700">{formatMoney(total)}</span> invoiced
+            {invoices.length} invoice{invoices.length === 1 ? '' : 's'}
           </div>
           <div className="space-y-3">
             {invoices.map((inv) => {

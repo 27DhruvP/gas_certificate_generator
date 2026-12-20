@@ -6,9 +6,28 @@ if (!connectionString) {
   throw new Error('DATABASE_URL is not set. Point it at your Postgres instance (Render/Supabase/Neon).');
 }
 
+// On Netlify the API runs as a serverless function that is frozen between
+// requests. A connection left open in the pool can be dead when the function
+// wakes up, and without time limits a query on it hangs until the function is
+// killed. So: one connection per function instance, idle connections closed
+// quickly, and every connect/query given a deadline well inside Netlify's 10s
+// function limit, so a bad connection fails fast and is replaced.
+const isServerless = !!process.env.AWS_LAMBDA_FUNCTION_NAME || !!process.env.NETLIFY;
+
 export const pool = new Pool({
   connectionString,
   ssl: connectionString.includes('localhost') ? false : { rejectUnauthorized: false },
+  max: isServerless ? 1 : 10,
+  idleTimeoutMillis: isServerless ? 5000 : 30000,
+  connectionTimeoutMillis: 5000,
+  query_timeout: 8000,
+  keepAlive: true,
+});
+
+// Without this, an error on an idle connection (e.g. the database closing it)
+// is an unhandled 'error' event and crashes the whole server process.
+pool.on('error', (err) => {
+  console.error('Idle database connection error:', err.message);
 });
 
 function newId(prefix: string): string {

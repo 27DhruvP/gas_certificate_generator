@@ -1,2 +1,7 @@
 .env
 node_modules/
+# Local Netlify folder
+.netlify
+
+# Build output (recreated by npm run build / netlify deploy)
+dist/
